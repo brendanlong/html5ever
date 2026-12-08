@@ -27,6 +27,12 @@ use crate::util::str::lower_ascii_letter;
 use log::{debug, trace};
 use markup5ever::{ns, small_char_set, TokenizerResult};
 use std::borrow::Cow::{self, Borrowed};
+use std::collections::HashSet;
+
+/// How many attributes a tag collects before duplicate checks switch from a
+/// scan of the list to a set of names. Real tags have a handful; the scan is
+/// faster there, but a tag with n attributes would cost O(n²).
+const ATTRS_BEFORE_NAME_SET: usize = 16;
 use std::cell::{Cell, RefCell, RefMut};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -155,6 +161,10 @@ pub struct Tokenizer<Sink> {
     /// Current tag attributes.
     current_tag_attrs: RefCell<Vec<Attribute>>,
 
+    /// Names in `current_tag_attrs`, once there are enough of them that a
+    /// linear duplicate check per attribute would be quadratic in the tag.
+    current_tag_attr_names: RefCell<HashSet<LocalName>>,
+
     /// Current attribute name.
     current_attr_name: RefCell<StrTendril>,
 
@@ -207,6 +217,7 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             current_tag_self_closing: Cell::new(false),
             current_tag_had_duplicate_attributes: Cell::new(false),
             current_tag_attrs: RefCell::new(vec![]),
+            current_tag_attr_names: RefCell::new(HashSet::new()),
             current_attr_name: RefCell::new(StrTendril::new()),
             current_attr_value: RefCell::new(StrTendril::new()),
             current_comment: RefCell::new(StrTendril::new()),
@@ -466,7 +477,10 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             kind: self.current_tag_kind.get(),
             name,
             self_closing: self.current_tag_self_closing.get(),
-            attrs: std::mem::take(&mut self.current_tag_attrs.borrow_mut()),
+            attrs: {
+                self.current_tag_attr_names.borrow_mut().clear();
+                std::mem::take(&mut self.current_tag_attrs.borrow_mut())
+            },
             had_duplicate_attributes: self.current_tag_had_duplicate_attributes.get(),
         });
 
@@ -514,6 +528,7 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
         self.current_tag_self_closing.set(false);
         self.current_tag_had_duplicate_attributes.set(false);
         *self.current_tag_attrs.borrow_mut() = vec![];
+        self.current_tag_attr_names.borrow_mut().clear();
     }
 
     fn create_tag(&self, kind: TagKind, c: char) {
@@ -547,10 +562,16 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
         // Check for a duplicate attribute.
         // FIXME: the spec says we should error as soon as the name is finished.
         let dup = {
-            self.current_tag_attrs
-                .borrow()
-                .iter()
-                .any(|a| a.name.local == name)
+            let attrs = self.current_tag_attrs.borrow();
+            if attrs.len() < ATTRS_BEFORE_NAME_SET {
+                attrs.iter().any(|a| a.name.local == name)
+            } else {
+                let mut names = self.current_tag_attr_names.borrow_mut();
+                if names.is_empty() {
+                    names.extend(attrs.iter().map(|a| a.name.local.clone()));
+                }
+                !names.insert(name.clone())
+            }
         };
 
         if dup {

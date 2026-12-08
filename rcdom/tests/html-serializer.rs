@@ -130,6 +130,14 @@ macro_rules! test_no_parse {
     };
 }
 
+// Past a handful of attributes, duplicates are found with a set of names; the
+// first copy must still win.
+test!(
+    duplicate_attrs_on_a_long_tag,
+    "<p a0=0 a1=1 a2=2 a3=3 a4=4 a5=5 a6=6 a7=7 a8=8 a9=9 a10=10 a11=11 a12=12 a13=13 a14=14 a15=15 a16=16 a17=17 a18=18 a19=19 a0=x a19=y a3=z></p>",
+    r#"<p a0="0" a1="1" a2="2" a3="3" a4="4" a5="5" a6="6" a7="7" a8="8" a9="9" a10="10" a11="11" a12="12" a13="13" a14="14" a15="15" a16="16" a17="17" a18="18" a19="19"></p>"#
+);
+
 test!(empty, r#""#);
 test!(fuzz, "<a a=\r\n", "");
 test!(smoke_test, r#"<p><i>Hello</i>, World!</p>"#);
