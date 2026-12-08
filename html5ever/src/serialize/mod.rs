@@ -107,17 +107,26 @@ impl<Wr: Write> HtmlSerializer<Wr> {
         // branching below, when not in attribute mode, just look for the another of the
         // escaped characters.
         let maybe_quote = if attr_mode { b'"' } else { b'<' };
-        let find_next_escaped_character = |slice: &[u8]| {
-            // Use highly-optimized memchr to find the next character that needs to be escaped.
-            // Doing this twice is *much* faster than walking the string by characters.
-            let result = memchr3(maybe_quote, b'<', b'>', slice).unwrap_or(slice.len());
-            memchr2(b'&', 0xC2, &slice[..result]).unwrap_or(result)
-        };
-
         let bytes = text.as_bytes();
+        // Use highly-optimized memchr to find the next character that needs to be escaped.
+        // Doing this twice is *much* faster than walking the string by characters. The
+        // three-byte search is remembered until we pass its result: redoing it from every
+        // `&` or 0xC2 would rescan the rest of the text each time, which is quadratic in
+        // text with many of them and none of the three.
+        let mut next_markup: Option<usize> = None;
         let mut search_start = 0;
         while search_start < text.len() {
-            let next_special = find_next_escaped_character(&bytes[search_start..]) + search_start;
+            let markup = match next_markup {
+                Some(markup) if markup >= search_start => markup,
+                _ => {
+                    let markup = memchr3(maybe_quote, b'<', b'>', &bytes[search_start..])
+                        .map_or(bytes.len(), |i| i + search_start);
+                    next_markup = Some(markup);
+                    markup
+                },
+            };
+            let next_special = memchr2(b'&', 0xC2, &bytes[search_start..markup])
+                .map_or(markup, |i| i + search_start);
 
             // Write all text before the search result unconditionally.
             self.writer.write_all(&bytes[search_start..next_special])?;
