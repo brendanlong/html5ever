@@ -130,6 +130,19 @@ macro_rules! test_no_parse {
     };
 }
 
+// Escaping finds `&`/U+0080..U+00BF between markup characters without
+// rescanning for the markup characters each time.
+test!(
+    escape_runs_between_markup,
+    "<p>&amp;&amp;\u{a9}&nbsp;\u{b7}&lt;&amp;x&gt;&amp;\u{a0}&amp;</p>",
+    "<p>&amp;&amp;\u{a9}&nbsp;\u{b7}&lt;&amp;x&gt;&amp;&nbsp;&amp;</p>"
+);
+test!(
+    attr_escape_runs_between_markup,
+    r#"<base foo="&amp;©&quot;&amp;<&amp;>&amp;">"#,
+    r#"<base foo="&amp;©&quot;&amp;&lt;&amp;&gt;&amp;">"#
+);
+
 test!(empty, r#""#);
 test!(fuzz, "<a a=\r\n", "");
 test!(smoke_test, r#"<p><i>Hello</i>, World!</p>"#);
